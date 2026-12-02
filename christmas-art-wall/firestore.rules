@@ -1,0 +1,102 @@
+rules_version = '2';
+
+// Christmas Art Wall — Firestore rules.
+// IMPORTANT: Commiting this file to GitHub does not deploy rules.
+// Publish it in Firebase Console > Firestore Database > Rules for (default).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isTeacher() {
+      return signedIn()
+        && request.auth.token.get('email', '') == 'tsubasa20257879@gmail.com'
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function correctWall(wallId) {
+      return wallId == 'paiyun-christmas-art-wall-2026';
+    }
+
+    function classroomSettingsPath(wallId) {
+      return /databases/$(database)/documents/artifacts/$(wallId)/public/data/settings/classroom;
+    }
+
+    function manualDrawingMode(wallId) {
+      return exists(classroomSettingsPath(wallId))
+        ? get(classroomSettingsPath(wallId)).data.get('drawingOverride', 'auto')
+        : 'auto';
+    }
+
+    // Taipei uses UTC+08:00 year-round.
+    // Mon–Fri 08:00 <= local clock < 16:00 = Mon–Fri 00:00 <= UTC < 08:00.
+    // Firestore Rules timestamps use UTC; dayOfWeek(): 1=Monday ... 7=Sunday.
+    function withinTaipeiSchoolHours() {
+      return request.time.dayOfWeek() >= 1
+        && request.time.dayOfWeek() <= 5
+        && request.time.hours() >= 0
+        && request.time.hours() < 8;
+    }
+
+    function drawingIsOpen(wallId) {
+      return manualDrawingMode(wallId) == 'open'
+        || (manualDrawingMode(wallId) == 'auto' && withinTaipeiSchoolHours());
+    }
+
+    function reviewRequired(wallId) {
+      return exists(classroomSettingsPath(wallId))
+        && get(classroomSettingsPath(wallId)).data.get('requireApproval', false) == true;
+    }
+
+    match /artifacts/{wallId}/public/data/settings/{settingId} {
+      allow get: if correctWall(wallId)
+        && settingId == 'classroom'
+        && signedIn();
+
+      // No student or anonymous account can change the time override.
+      allow create, update, delete: if correctWall(wallId)
+        && settingId == 'classroom'
+        && isTeacher();
+    }
+
+    match /artifacts/{wallId}/public/data/artworks/{artId} {
+      // Non-teachers see only approved artwork; teachers can moderate all.
+      allow read: if correctWall(wallId)
+        && (isTeacher()
+          || (signedIn() && resource.data.status == 'approved'));
+
+      allow create: if correctWall(wallId)
+        && signedIn()
+        && drawingIsOpen(wallId)
+        && request.resource.data.keys().hasOnly([
+          'shape', 'color', 'strokesJson', 'author',
+          'status', 'createdAt', 'submittedAt', 'creatorUid'
+        ])
+        && request.resource.data.keys().hasAll([
+          'shape', 'color', 'strokesJson', 'author',
+          'status', 'createdAt', 'submittedAt', 'creatorUid'
+        ])
+        && request.resource.data.creatorUid == request.auth.uid
+        && request.resource.data.author is string
+        && request.resource.data.author.matches('^[0-9]{3}[A-Z]{1,17}$')
+        && request.resource.data.status ==
+          (reviewRequired(wallId) ? 'pending' : 'approved')
+        && request.resource.data.shape in [
+          'stocking', 'tree', 'bauble', 'candycane',
+          'snowman', 'gingerbread', 'reindeer', 'face'
+        ]
+        && request.resource.data.color is string
+        && request.resource.data.strokesJson is string
+        && request.resource.data.strokesJson.size() < 150000
+        && request.resource.data.createdAt is int
+        // The authoritative submission time comes from serverTimestamp().
+        && request.resource.data.submittedAt == request.time;
+
+      allow update, delete: if correctWall(wallId)
+        && isTeacher();
+    }
+  }
+}
