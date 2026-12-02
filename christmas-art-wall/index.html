@@ -518,10 +518,16 @@
                             </div>
                             <p id="approvalModeNote" class="text-[10px] text-[#faf4e6]/65 mt-2">目前：全部自動放行</p>
                         </div>
-                        <label class="flex items-center justify-between bg-[#11443a] px-3.5 py-2.5 rounded-xl border border-white/10 cursor-pointer">
-                            <span class="text-xs font-bold text-[#faf4e6]">🖍️ 開放學生畫畫</span>
-                            <input id="toggleAllowDraw" type="checkbox" checked class="w-4 h-4 accent-[#f3ca5f] cursor-pointer">
-                        </label>
+                        <div class="bg-[#11443a] px-3.5 py-3 rounded-xl border border-white/10 sm:col-span-2">
+                            <p class="text-xs font-black text-[#f3ca5f] mb-1">🕗 學生創作開放時間（臺北時間）</p>
+                            <p class="text-[11px] text-[#faf4e6]/70 mb-2">週一至週五 08:00–16:00；其餘時段僅展示作品</p>
+                            <div class="grid grid-cols-3 gap-2" role="radiogroup" aria-label="教師創作開放模式">
+                                <label class="flex flex-col gap-1 bg-[#0c332c] border border-white/15 rounded-lg p-2 text-[11px] cursor-pointer"><span><input type="radio" name="drawingMode" value="auto" checked class="accent-[#f3ca5f]"> 按課表</span><small class="opacity-65">預設</small></label>
+                                <label class="flex flex-col gap-1 bg-[#0c332c] border border-white/15 rounded-lg p-2 text-[11px] cursor-pointer"><span><input type="radio" name="drawingMode" value="open" class="accent-[#f3ca5f]"> 強制開放</span><small class="opacity-65">課外可畫</small></label>
+                                <label class="flex flex-col gap-1 bg-[#0c332c] border border-white/15 rounded-lg p-2 text-[11px] cursor-pointer"><span><input type="radio" name="drawingMode" value="closed" class="accent-[#f3ca5f]"> 強制關閉</span><small class="opacity-65">僅展示</small></label>
+                            </div>
+                            <p id="drawingScheduleStatus" class="text-[11px] text-[#faf4e6]/75 mt-2" role="status"></p>
+                        </div>
                         <label class="flex items-center justify-between bg-[#11443a] px-3.5 py-2.5 rounded-xl border border-white/10 cursor-pointer">
                             <span class="text-xs font-bold text-[#faf4e6]">✨ 顯示內建範例圖</span>
                             <input id="toggleShowPresets" type="checkbox" checked class="w-4 h-4 accent-[#f3ca5f] cursor-pointer">
@@ -554,6 +560,10 @@
 
     <!-- 學生觀看全班作品後，可直接返回塗鴉，不顯示教師工具列 -->
     <button id="studentReturnToStudioBtn" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-20 btn-pill px-6 py-3 rounded-full bg-[#f3ca5f] text-[#0e3a32] font-black shadow-xl">🖍️ Create a Decoration!</button>
+    <div id="studentClosedNotice" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-24px)] px-5 py-3 rounded-2xl bg-[#092923]/95 border border-[#f3ca5f]/35 text-[#faf4e6] text-center shadow-2xl" role="status" aria-live="polite">
+        <p class="font-black text-sm">🔒 Drawing Is Closed</p>
+        <p class="text-xs opacity-85 mt-1">Open Mon–Fri, 8:00 AM–4:00 PM (Taipei Time)</p>
+    </div>
 
     <!-- 輕提示訊息容器（取代 alert） -->
     <div id="toastBox" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-all duration-300 opacity-0 -translate-y-2">
@@ -642,7 +652,8 @@
         let autoLoopEnabled = true;
         let showcaseQueueIdx = 0;
         let showPresets = true;
-        let allowDrawing = true;
+        let allowDrawing = false;
+        let drawingOverride = 'auto'; // 'auto' schedule / 'open' teacher override / 'closed' teacher shutdown
         let requireApproval = false; // Default: auto-approve all new submissions; cloud teacher settings can override.
         let showcaseSpeedMultiplier = 1;
         let isStudioOpen = false;
@@ -1792,6 +1803,7 @@
         drawCanvas.addEventListener('pointercancel', finishStroke);
 
         function openStudio() {
+            refreshDrawingAvailability();
             if (!allowDrawing) {
                 showToast('🔒 Drawing is paused for now.');
                 return;
@@ -1828,10 +1840,37 @@
             drawStageObserver.observe(document.getElementById('drawStage'));
         }
 
+        const taipeiClock = new Intl.DateTimeFormat('en-US', {
+            timeZone: 'Asia/Taipei', weekday: 'short', hour: '2-digit', hourCycle: 'h23'
+        });
+        function withinTaipeiSchoolHours(date = new Date()) {
+            const parts = Object.fromEntries(taipeiClock.formatToParts(date).map(p => [p.type, p.value]));
+            const weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(parts.weekday);
+            const hour = Number(parts.hour);
+            return weekday && hour >= 8 && hour < 16;
+        }
+        function refreshDrawingAvailability() {
+            const previous = allowDrawing;
+            allowDrawing = drawingOverride === 'open'
+                || (drawingOverride === 'auto' && withinTaipeiSchoolHours());
+            document.getElementById('openStudioBtn').classList.toggle('hidden', !allowDrawing);
+            document.querySelectorAll('input[name="drawingMode"]').forEach(input => {
+                input.checked = input.value === drawingOverride;
+            });
+            const status = document.getElementById('drawingScheduleStatus');
+            status.textContent = (allowDrawing ? '🟢 目前開放' : '🔒 目前關閉')
+                + (drawingOverride === 'auto' ? '（依臺北時間課表）'
+                   : drawingOverride === 'open' ? '（教師手動開放）' : '（教師手動關閉）');
+            syncStudentCreateButton();
+            if (previous && !allowDrawing && isStudioOpen && !submissionPending) {
+                closeStudio();
+                showToast('🔒 Drawing is closed. Please view the Art Wall.');
+            }
+        }
         function syncStudentCreateButton() {
             if (!isStudentDrawMode) return;
-            const btn = document.getElementById('studentReturnToStudioBtn');
-            btn.classList.toggle('hidden', !allowDrawing || isStudioOpen);
+            document.getElementById('studentReturnToStudioBtn').classList.toggle('hidden', !allowDrawing || isStudioOpen);
+            document.getElementById('studentClosedNotice').classList.toggle('hidden', allowDrawing || isStudioOpen);
         }
 
         function closeStudio() {
@@ -2023,7 +2062,11 @@
                 (docSnap) => {
                     cloudSettingsLoaded = true;
                     cloudSettingsError = null;
-                    if (!docSnap.exists()) return;
+                    if (!docSnap.exists()) {
+                        drawingOverride = 'auto';
+                        refreshDrawingAvailability();
+                        return;
+                    }
                     const cfg = docSnap.data();
 
                     if (typeof cfg.subtitle === 'string') {
@@ -2034,16 +2077,11 @@
                         subEl.classList.toggle('hidden', !publicSubtitle);
                     }
 
-                    if (typeof cfg.allowDrawing === 'boolean') {
-                        allowDrawing = cfg.allowDrawing;
-                        document.getElementById('toggleAllowDraw').checked = allowDrawing;
-                        document.getElementById('openStudioBtn').classList.toggle('hidden', !allowDrawing);
-                        syncStudentCreateButton();
-                        if (!allowDrawing && isStudioOpen) {
-                            closeStudio();
-                            showStudentStatus('🔒', 'Drawing Is Paused', 'Please look at the art wall or wait for your teacher.', false);
-                        }
-                    }
+                    // Legacy allowDrawing is intentionally ignored. A saved true
+                    // must not silently reopen the site outside school hours.
+                    drawingOverride = ['auto', 'open', 'closed'].includes(cfg.drawingOverride)
+                        ? cfg.drawingOverride : 'auto';
+                    refreshDrawingAvailability();
 
                     if (typeof cfg.requireApproval === 'boolean') {
                         requireApproval = cfg.requireApproval;
@@ -2128,6 +2166,7 @@
 
         async function submitUserArtwork() {
             if (submissionPending) return;
+            refreshDrawingAvailability();
             if (isStudentDrawMode && (!cloudReady || !currentUser)) {
                 setSubmitFeedback('⚠️ Cloud connection is unavailable. Please ask your teacher.', 'error');
                 return;
@@ -2804,11 +2843,23 @@
             });
         });
 
-        document.getElementById('toggleAllowDraw').addEventListener('change', (e) => {
-            allowDrawing = e.target.checked;
-            document.getElementById('openStudioBtn').classList.toggle('hidden', !allowDrawing);
-            updateCloudSettings({ allowDrawing });
-            showToast(allowDrawing ? '🖍️ 已開放所有學生裝置畫畫' : '🔒 已鎖定所有學生裝置（純展示模式）');
+        document.querySelectorAll('input[name="drawingMode"]').forEach(input => {
+            input.addEventListener('change', async (e) => {
+                if (!e.target.checked || isStudentDrawMode || !adminUnlocked) return;
+                const oldMode = drawingOverride;
+                drawingOverride = e.target.value;
+                refreshDrawingAvailability();
+                const updated = await updateCloudSettings({ drawingOverride });
+                if (!updated) {
+                    drawingOverride = oldMode;
+                    refreshDrawingAvailability();
+                    showToast('⚠️ 開放時間設定未同步，已還原');
+                } else {
+                    showToast(drawingOverride === 'auto' ? '🕗 已改回平日 08:00–16:00 開放'
+                        : drawingOverride === 'open' ? '🟢 教師已手動開放創作'
+                        : '🔒 教師已手動關閉創作');
+                }
+            });
         });
 
         document.getElementById('toggleShowPresets').addEventListener('change', (e) => {
@@ -2879,6 +2930,8 @@
             resizeWall();
             initOrnaments();
             initCloudSync();
+            refreshDrawingAvailability();
+            setInterval(refreshDrawingAvailability, 15000);
             requestAnimationFrame(animateLoop);
 
             // Student link opens the exhibition gallery first.
