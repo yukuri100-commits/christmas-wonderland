@@ -349,8 +349,10 @@
                 </section>
 
                 <div class="studio-author">
-                    <input id="authorInput" type="text" maxlength="20" inputmode="none" autocomplete="off" autocapitalize="words" spellcheck="false" placeholder="Your name (optional)"
+                    <label for="authorInput" class="block text-xs font-black text-[#f3ca5f] mb-1">Class (3 digits) + English Name *</label>
+                    <input id="authorInput" type="text" maxlength="20" inputmode="none" autocomplete="off" autocapitalize="characters" spellcheck="false" required pattern="[0-9]{3}[A-Za-z]{1,17}" placeholder="e.g. 101JEFF (required)"
                         class="w-full px-4 py-3 rounded-2xl bg-[#0c332c] border border-white/15 text-sm text-[#faf4e6] placeholder-[#faf4e6]/45 focus:outline-none focus:border-[#f3ca5f]">
+                    <p class="mt-1 text-[11px] text-[#faf4e6]/65">Example: 101JEFF · No spaces · Required to submit</p>
                 </div>
 
                 <div class="studio-submit flex flex-col gap-2">
@@ -371,9 +373,8 @@
         </div>
         <div id="nameKeyPreview" aria-live="polite" class="rounded-xl bg-[#092923] border border-white/15 px-3 py-2 text-lg font-bold text-[#faf4e6] min-h-[42px] truncate">Your Name</div>
         <div id="nameKeyRows"></div>
-        <div class="grid grid-cols-[1fr_1.6fr_1fr_1fr_1.3fr] gap-1.5 mt-2">
+        <div class="grid grid-cols-[1fr_1fr_1fr_1.3fr] gap-1.5 mt-2">
             <button id="nameKeyShift" class="name-key-action" type="button">⇧ Shift</button>
-            <button id="nameKeySpace" class="name-key-action" type="button">Space</button>
             <button id="nameKeyDelete" class="name-key-action" type="button">⌫</button>
             <button id="nameKeyClear" class="name-key-action" type="button">Clear</button>
             <button id="nameKeyDone" class="name-key-action !bg-[#f3ca5f] !text-[#0e3a32]" type="button">✓ Done</button>
@@ -1568,7 +1569,7 @@
             nameInput.setRangeText('',start===end ? end-1 : start,end,'end');
             nameInput.dispatchEvent(new Event('input',{bubbles:true}));
         }
-        for (const letters of ['QWERTYUIOP','ASDFGHJKL','ZXCVBNM']) {
+        for (const letters of ['1234567890','QWERTYUIOP','ASDFGHJKL','ZXCVBNM']) {
             const row = document.createElement('div');
             row.className = 'name-key-row';
             for (const letter of letters) {
@@ -1587,9 +1588,6 @@
         }
         document.getElementById('nameKeyShift').addEventListener('click',()=>{
             keyboardUppercase=!keyboardUppercase; updateNamePreview();
-        });
-        document.getElementById('nameKeySpace').addEventListener('click',()=>{
-            typeNameKey(' '); keyboardUppercase=true; updateNamePreview();
         });
         document.getElementById('nameKeyDelete').addEventListener('click',eraseNameKey);
         document.getElementById('nameKeyClear').addEventListener('click',()=>{
@@ -1805,6 +1803,7 @@
             isStudioOpen = true;
             userStrokes = [];
             document.getElementById('authorInput').value = '';
+            updateNamePreview();
             document.getElementById('submitArtBtnText').textContent = '✨ Submit My Decoration';
             document.getElementById('submitArtBtn').disabled = false;
             submissionPending = false;
@@ -1942,11 +1941,12 @@
                             author: d.author || '🖍️ Student Artist',
                             status: d.status || 'approved',
                             createdAt: d.createdAt || 0,
+                            submittedAtMillis: d.submittedAt && typeof d.submittedAt.toMillis === 'function' ? d.submittedAt.toMillis() : null,
                             creatorUid: d.creatorUid || ''
                         });
                     });
 
-                    allDocs.sort((a, b) => b.createdAt - a.createdAt);
+                    allDocs.sort((a, b) => (b.submittedAtMillis || b.createdAt) - (a.submittedAtMillis || a.createdAt));
                     cloudArtworks = allDocs;
 
                     syncApprovedArtworksToWall();
@@ -2149,8 +2149,16 @@
                 return;
             }
 
-            const rawAuthor = document.getElementById('authorInput').value.trim();
-            const authorLabel = rawAuthor ? `🖍️ ${rawAuthor}` : '🖍️ Student Artist';
+            const rawAuthor = nameInput.value.trim().toUpperCase();
+            if (!/^[0-9]{3}[A-Z]{1,17}$/.test(rawAuthor)) {
+                setSubmitFeedback('⚠️ Enter your 3-digit class and English name, for example: 101JEFF.', 'error');
+                nameInput.focus();
+                return;
+            }
+            nameInput.value = rawAuthor;
+            updateNamePreview();
+            hideNameKeyboard();
+            const authorLabel = rawAuthor;
             const submitBtn = document.getElementById('submitArtBtn');
             submissionPending = true;
             submitBtn.disabled = true;
@@ -2170,6 +2178,7 @@
                         author: authorLabel,
                         status: initialStatus,
                         createdAt: Date.now(),
+                        submittedAt: fbModules.serverTimestamp(),
                         creatorUid: currentUser.uid
                     });
                     await Promise.race([
@@ -2437,6 +2446,17 @@
             tCtx.restore();
         }
 
+        function formatAdminUploadTime(art) {
+            const millis = art.submittedAtMillis || art.createdAt;
+            if (!millis || !Number.isFinite(Number(millis))) return '上傳時間：未記錄';
+            const time = new Intl.DateTimeFormat('zh-TW', {
+                timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit',
+                hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23'
+            }).format(new Date(Number(millis)));
+            return art.submittedAtMillis ? '上傳（臺北） ' + time
+                : '舊版裝置時間（臺北） ' + time;
+        }
+
         function renderAdminPanels() {
             renderPendingList();
             renderApprovedList();
@@ -2468,7 +2488,8 @@
                 const info = document.createElement('div');
                 info.className = 'min-w-0';
                 info.innerHTML = `<p class="text-xs font-bold text-[#faf4e6] truncate">${art.author.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
-                                  <p class="text-[10px] text-[#f3ca5f]">⏳ 等待放行・${art.strokes.length} 筆</p>`;
+                                  <p class="text-[10px] text-[#f3ca5f]">⏳ 等待放行・${art.strokes.length} 筆</p>
+                                  <p class="text-[10px] text-[#faf4e6]/65 mt-1">${formatAdminUploadTime(art)}</p>`;
 
                 left.appendChild(thumb);
                 left.appendChild(info);
@@ -2520,7 +2541,8 @@
                 const info = document.createElement('div');
                 info.className = 'min-w-0';
                 info.innerHTML = `<p class="text-xs font-bold text-[#faf4e6] truncate">${art.author.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
-                                  <p class="text-[10px] text-[#faf4e6]/55">已上牆・${art.strokes.length} 筆</p>`;
+                                  <p class="text-[10px] text-[#faf4e6]/55">已上牆・${art.strokes.length} 筆</p>
+                                  <p class="text-[10px] text-[#faf4e6]/65 mt-1">${formatAdminUploadTime(art)}</p>`;
 
                 left.appendChild(thumb);
                 left.appendChild(info);
@@ -2848,7 +2870,7 @@
         // 啟動整個多裝置互動塗鴉牆！
         function bootApp() {
             if (isStudentDrawMode) {
-                document.getElementById('authorInput').placeholder = 'Your name (optional)';
+                document.getElementById('authorInput').placeholder = 'e.g. 101JEFF (required)';
                 document.getElementById('submitArtBtnText').textContent = '✨ Submit My Decoration';
             }
             updateApprovalModeUI();
